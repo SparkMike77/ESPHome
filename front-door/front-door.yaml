@@ -164,6 +164,16 @@ globals:
   - id: last_ring
     type: std::string
     initial_value: '""'
+  # Appliances running (drives the icon animation).
+  - id: washer_on
+    type: bool
+    initial_value: "false"
+  - id: dryer_on
+    type: bool
+    initial_value: "false"
+  - id: dish_on
+    type: bool
+    initial_value: "false"
 
 # scan: false - the old YAML found the built-in scan locks the bus on this board.
 i2c:
@@ -241,6 +251,13 @@ font:
     id: mdi_small
     size: 36
     glyphs: ["\U000F0100"]
+  # Appliance icons: washing-machine, tumble-dryer, dishwasher.
+  - file:
+      type: web
+      url: https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf
+    id: mdi_appliance
+    size: 44
+    glyphs: ["\U000F072A", "\U000F0917", "\U000F0AAC"]
 
 # ---- Home Assistant inputs --------------------------------------------------------------------
 text_sensor:
@@ -296,6 +313,38 @@ text_sensor:
     entity_id: person.iris
     internal: true
     on_value: {script.execute: update_home}
+  # Appliances: LG ThinQ washer + dryer (current_status, remaining_time = finish timestamp) and
+  # the Home Connect dishwasher (operation_state, programme_finish_time).
+  - platform: homeassistant
+    id: washer_status
+    entity_id: sensor.front_load_washer_current_status
+    internal: true
+    on_value: {script.execute: update_appliances}
+  - platform: homeassistant
+    id: washer_finish
+    entity_id: sensor.front_load_washer_remaining_time
+    internal: true
+    on_value: {script.execute: update_appliances}
+  - platform: homeassistant
+    id: dryer_status
+    entity_id: sensor.dryer_current_status
+    internal: true
+    on_value: {script.execute: update_appliances}
+  - platform: homeassistant
+    id: dryer_finish
+    entity_id: sensor.dryer_remaining_time
+    internal: true
+    on_value: {script.execute: update_appliances}
+  - platform: homeassistant
+    id: dish_status
+    entity_id: sensor.dishwasher_operation_state
+    internal: true
+    on_value: {script.execute: update_appliances}
+  - platform: homeassistant
+    id: dish_finish
+    entity_id: sensor.dishwasher_programme_finish_time
+    internal: true
+    on_value: {script.execute: update_appliances}
 
 sensor:
   - platform: homeassistant
@@ -311,7 +360,7 @@ sensor:
 # width parameter), so the S3 never decodes a full-size frame.
 online_image:
   - id: door_cam
-    url: "http://10.10.10.201:8123/"
+    url: "http://192.168.1.92:8123/"
     format: JPEG
     type: RGB565
     # ESPHome's JPEG decode costs ~8 us per SOURCE pixel (double maths on a single-precision FPU):
@@ -390,7 +439,7 @@ script:
             - online_image.set_url:
                 id: door_cam
                 url: !lambda |-
-                  return "http://10.10.10.201:8123" + id(cam_picture).state + "&width=640&height=360";
+                  return "http://192.168.1.92:8123" + id(cam_picture).state + "&width=640&height=360";
             - component.update: door_cam
 
   # The panel can't read touch while it decodes a frame (~1.7 s), so leave a long-ish gap between
@@ -418,6 +467,29 @@ script:
           }
           lv_label_set_text(id(temp_now_label), s.c_str());
           lv_label_set_text(id(cond_now_label), cond_text(id(weather_now).state).c_str());
+
+  # Appliance icons in the header: coloured + time left while running, grey + --:-- otherwise.
+  - id: update_appliances
+    then:
+      - lambda: |-
+          auto now = id(sntp_time).now();
+          long t = now.is_valid() ? (long) now.timestamp : 0;
+          id(washer_on) = front_door_lg_running(id(washer_status).state);
+          id(dryer_on) = front_door_lg_running(id(dryer_status).state);
+          id(dish_on) = front_door_hc_running(id(dish_status).state);
+          auto show = [&](lv_obj_t *icon, lv_obj_t *lbl, bool on, const std::string &finish, uint32_t colour) {
+            lv_obj_set_style_text_color(icon, lv_color_hex(on ? colour : 0x56625A), LV_PART_MAIN);
+            lv_obj_set_style_text_color(lbl, lv_color_hex(on ? 0xE8E2D0 : 0x56625A), LV_PART_MAIN);
+            lv_label_set_text(lbl, front_door_time_left(on, finish, t).c_str());
+            if (!on) {
+              lv_obj_set_style_translate_x(icon, 0, LV_PART_MAIN);
+              lv_obj_set_style_translate_y(icon, 0, LV_PART_MAIN);
+              lv_obj_set_style_text_opa(icon, LV_OPA_COVER, LV_PART_MAIN);
+            }
+          };
+          show(id(washer_icon), id(washer_time), id(washer_on), id(washer_finish).state, 0x7FB8E0);
+          show(id(dryer_icon), id(dryer_time), id(dryer_on), id(dryer_finish).state, 0xE0A458);
+          show(id(dish_icon), id(dish_time), id(dish_on), id(dish_finish).state, 0x6FCFB8);
 
   # "Home:" bar along the bottom - person.* states as HA defines them.
   - id: update_home
@@ -602,6 +674,62 @@ lvgl:
             text_font: montserrat_24
             text_color: 0xC9B27C
             text: ""
+        # Appliances between the date and the weather (centred right of middle: the date runs
+        # to about x 335, the weather starts about x 600).
+        - label:
+            id: washer_icon
+            align: TOP_MID
+            x: -40
+            y: 14
+            text_font: mdi_appliance
+            text_color: 0x56625A
+            text: "\U000F072A"
+        - label:
+            id: washer_time
+            align: TOP_MID
+            x: -40
+            y: 62
+            width: 80
+            text_align: CENTER
+            text_font: montserrat_20
+            text_color: 0x56625A
+            text: "--:--"
+        - label:
+            id: dryer_icon
+            align: TOP_MID
+            x: 40
+            y: 14
+            text_font: mdi_appliance
+            text_color: 0x56625A
+            text: "\U000F0917"
+        - label:
+            id: dryer_time
+            align: TOP_MID
+            x: 40
+            y: 62
+            width: 80
+            text_align: CENTER
+            text_font: montserrat_20
+            text_color: 0x56625A
+            text: "--:--"
+        - label:
+            id: dish_icon
+            align: TOP_MID
+            x: 120
+            y: 14
+            text_font: mdi_appliance
+            text_color: 0x56625A
+            text: "\U000F0AAC"
+        - label:
+            id: dish_time
+            align: TOP_MID
+            x: 120
+            y: 62
+            width: 80
+            text_align: CENTER
+            text_font: montserrat_20
+            text_color: 0x56625A
+            text: "--:--"
         # Today's forecast (left card).
         - obj:
             x: 24
@@ -753,6 +881,19 @@ interval:
   - interval: 10s
     then:
       - script.execute: update_header
+      - script.execute: update_appliances
+  # Running appliances move: the washer shakes, the dryer tumbles up and down, the dishwasher pulses.
+  - interval: 200ms
+    then:
+      - lambda: |-
+          static uint8_t ph = 0;
+          ph++;
+          static const int8_t shake[4] = {-2, 0, 2, 0};
+          static const int8_t bob[8] = {0, -2, -3, -2, 0, 2, 3, 2};
+          static const uint8_t pulse[8] = {255, 225, 190, 150, 120, 150, 190, 225};
+          if (id(washer_on)) lv_obj_set_style_translate_x(id(washer_icon), shake[ph & 3], LV_PART_MAIN);
+          if (id(dryer_on)) lv_obj_set_style_translate_y(id(dryer_icon), bob[ph & 7], LV_PART_MAIN);
+          if (id(dish_on)) lv_obj_set_style_text_opa(id(dish_icon), pulse[ph & 7], LV_PART_MAIN);
   - interval: 15min
     then:
       - script.execute: refresh_today

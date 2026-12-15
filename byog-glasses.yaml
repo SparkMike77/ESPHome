@@ -31,7 +31,7 @@ wifi:
 captive_portal:
 
 substitutions:
-  feather_utterance_url: "http://10.10.10.41:8765/voice/utterance"
+  feather_utterance_url: "http://192.168.1.104:8765/voice/utterance"
   capture_ms: "4000"   # fixed-duration capture window - v1 simplification, no silence detection
 
 i2s_audio:
