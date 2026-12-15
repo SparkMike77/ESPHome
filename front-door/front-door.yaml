@@ -108,9 +108,17 @@ ota:
     password: !secret ota_password
 
 # No manual_ip - see the old YAML (a wrong static IP once broke OTA on this board).
+# Yoda first, then AlienAbduction (the ISP router's own Wi-Fi - same 192.168.1.x network). If neither
+# connects for a minute, the "Front Door Fallback" hotspot comes up: join it and the captive portal
+# (http://192.168.4.1) lets you pick any other network.
 wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
+  networks:
+    - ssid: !secret wifi_yoda_ssid
+      password: !secret wifi_yoda_password
+      priority: 2
+    - ssid: !secret wifi_ssid
+      password: !secret wifi_password
+      priority: 1
   ap:
     ssid: "Front Door Fallback"
     password: !secret ap_password
